@@ -1,6 +1,6 @@
 import { publicationFingerprint } from "@/lib/jobs-collector/publication-contract";
 import { planDeltaBatches, supportsDelta } from "./lib/delta-publish";
-import { StalePublishFingerprintError } from "./lib/collector-client";
+import { WriterConfigurationError, StalePublishFingerprintError } from "./lib/collector-client";
 import { isTestOnlySource } from "./lib/source-activation";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -258,7 +258,9 @@ export async function runStateless(options: {
   // Apply even to mixed/manual runs: a second Greenhouse board must not publish
   // while the first board is still writing. Other source-only runs are unchanged.
   const concurrency = targets.some((t) => t.source === "greenhouse") ? 1 : 8;
+  let writerFailure: WriterConfigurationError | undefined;
   const failures = await pool(targets, (t) => new URL(ADAPTERS[t.source].listUrl(t.tenant)).host, concurrency, 4, async (target) => {
+    if (writerFailure) throw writerFailure;
     const board = `${target.source}:${target.tenant}`;
     const identity = { run_id, source: target.source, tenant: target.tenant };
     let stage: Stage = "fetch";
@@ -342,10 +344,12 @@ export async function runStateless(options: {
       }));
       log(JSON.stringify({ stage, board, run_id, fetched_count: prepared.fetched_count, accepted_count: prepared.rows.length, outcomes, full_rows: fullRows, compact_rows: compactRows, ...complete }));
     } catch (error) {
+      if (error instanceof WriterConfigurationError) writerFailure = error;
       log(errorLine(stage, board, error));
       throw error;
     }
   });
+  if (writerFailure) throw writerFailure;
   const durations = [...(options.client.metrics.request_duration_ms ?? [])].sort((a, b) => a - b);
   const summary = {
     response_json_bytes: options.client.metrics.response_json_bytes,

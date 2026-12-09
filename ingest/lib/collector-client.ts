@@ -1,5 +1,7 @@
 import { CollectorError, safeReason } from "./diagnostics";
 
+export class WriterConfigurationError extends CollectorError {}
+
 export class StalePublishFingerprintError extends CollectorError {}
 
 export const MAX_BATCH_BYTES = 900_000;
@@ -20,6 +22,7 @@ export function collectorClient(config: {
     throw new CollectorError("Invalid collector endpoint");
   if (config.token.length < 32) throw new CollectorError("Missing collector credential");
   const metrics: RequestMetrics = { requests: 0, payload_bytes: 0, calls: 0, response_json_bytes: 0, request_duration_ms: [], timeouts: 0 };
+  let configurationError: WriterConfigurationError | undefined;
   return {
     metrics,
     async call(body: unknown, options: { attempts?: number } = {}): Promise<unknown> {
@@ -32,6 +35,7 @@ export function collectorClient(config: {
       metrics.calls!++;
       let reason = "Collector unavailable";
       for (let attempt = 0; attempt < attempts; attempt++) {
+        if (configurationError) throw configurationError;
         const started = performance.now();
         let wait = (config.baseDelayMs ?? 1000) * 2 ** attempt;
         try {
@@ -75,6 +79,10 @@ export function collectorClient(config: {
           }
           if (!response.bodyUsed) await response.body?.cancel();
           // Deterministic 4xx, generic 500/502 and unknown 5xx fail immediately.
+          if ([401, 404, 410].includes(response.status)) {
+            configurationError = new WriterConfigurationError(reason);
+            throw configurationError;
+          }
           if (!retryable)
             throw new CollectorError(reason);
           const retryAfter = response.headers.get("retry-after");

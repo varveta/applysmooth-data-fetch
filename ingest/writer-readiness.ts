@@ -52,11 +52,12 @@ const ConfigSchema = z.object({ sources: z.record(z.string(), z.object({ targets
 const SnapshotSchema = z.object({
   source: z.enum(SOURCE_IDS), tenant: z.string(), complete: z.literal(true),
   identities: z.array(z.never()).length(0),
+  capabilities: z.object({ delta_publish_versions: z.array(z.literal(1)) }).strict().optional(),
 }).strict();
 
 export function trustedReadinessRunner(env: NodeJS.ProcessEnv) {
   return env.GITHUB_REPOSITORY === "varveta/applysmooth-data-fetch" &&
-    env.GITHUB_REF === "refs/heads/main" && env.GITHUB_EVENT_NAME === "workflow_dispatch";
+    env.GITHUB_REF === "refs/heads/main" && ["workflow_dispatch", "schedule"].includes(env.GITHUB_EVENT_NAME ?? "");
 }
 
 export function matchesAuditedConfiguration(config: unknown, activeJson: string) {
