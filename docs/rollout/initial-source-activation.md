@@ -1,5 +1,12 @@
 # Initial public-feed activation proposal
 
+> **Superseded writer-endpoint steps (December 9, 2026).** This proposal told operators to
+> deploy with a one-off `--env JOBS_COLLECTOR_BOARDS` override and point
+> `COLLECTOR_ENDPOINT` at that deployment's own URL. Vercel's 7-day retention deleted
+> such a deployment and publishing stopped from November 17 to December 8, 2026.
+> Follow [the writer endpoint runbook](../runbooks/writer-endpoint.md) instead; the
+> affected steps below are corrected in place.
+
 Prepared November 2, 2026. **Proposal only: no activation, manual production-writer
 deployment, migration, environment change, shared database write or schedule change
 has been performed.** The existing Vercel Git integration automatically created
@@ -249,8 +256,8 @@ existing variable. No environment variable or protection policy has been changed
 | Value | Required result |
 | --- | --- |
 | Collector release SHA / backend release SHA | Final reviewed full SHAs with passing current evidence; the proposal patch requires its own validation. |
-| Existing Vercel writer project, scope and deployment | Project/scope and TEST mapping verified above. Confirm the actual endpoint-secret binding and preserve that working URL for rollback. No new project or account. |
-| `COLLECTOR_ENDPOINT` | Actual value is write-only in GitHub. Recover it from an existing authorized private configuration record; do not guess from the TEST alias or extract it through a workflow/log. |
+| Existing Vercel writer project, scope and deployment | Project/scope and TEST mapping verified above. The writer endpoint is the stable TEST branch alias; never a per-deployment URL. Roll back by redeploying the previous TEST commit, not by repointing the secret. No new project or account. |
+| `COLLECTOR_ENDPOINT` | `https://applysmooth-git-test-abhinaya-veerapaneni-s-projects.vercel.app/api/jobs-collector` (set December 9, 2026). Do not change it as part of a source rollout. |
 | Writer credentials / protection bypass | Existing matching `COLLECTOR_TOKEN` and backend `JOBS_COLLECTOR_TOKEN`; existing project protection bypass if required. Preserve securely; never print values or commit them. |
 | Backend exact board allowlist | TEST override exists but is unreadable because it is marked sensitive. Recover the approved value from its existing private record, then append only `spacejobs:public,railsjobs:public`. Preserve every existing entry; do not substitute generic `ashby:openai`. |
 | GitHub effective variables | Repository values verified above; environment has no overrides and owner is not an organization. Recheck immediately before editing. |
@@ -334,33 +341,29 @@ Do **not** run `supabase db push`, migration-history repair, `db reset`,
 `--include-all`, seed dumps or role imports. Leave historical versions unchanged.
 No migration tool or deployment has been executed by this proposal.
 
-Build the exact reviewed backend commit through the existing project. After
-confirming its Vercel project linkage and effective Preview secrets, one concrete
-CLI deployment route is below. All variables are operator-supplied, verified
-values; no placeholder is a guessed environment value. `ROLLOUT_BOARDS` is the
-preserved current allowlist plus only the initial pair.
+Build the exact reviewed backend commit through the existing TEST branch so the
+stable branch alias follows it. Change the board allowlist only in the project's
+branch-scoped Preview environment, never with a one-off `vercel deploy --env`
+override: an override exists only on that one deployment and is lost on the next
+redeploy or when retention deletes it. `ROLLOUT_BOARDS` is the preserved current
+allowlist plus only the initial pair.
 
 ```sh
-: "${ROLLOUT_BACKEND_DIR:?Set clean reviewed backend checkout}"
 : "${ROLLOUT_BOARDS:?Set reviewed full comma-separated board allowlist}"
-vercel deploy "$ROLLOUT_BACKEND_DIR" --target preview \
-  --project prj_8IuYGMTJAxHUrhafvIfApYDX1Lor \
-  --scope abhinaya-veerapaneni-s-projects \
-  --env JOBS_COLLECTOR_BOARDS="$ROLLOUT_BOARDS" --yes
+vercel env rm JOBS_COLLECTOR_BOARDS preview TEST --yes \
+  --scope abhinaya-veerapaneni-s-projects
+printf '%s' "$ROLLOUT_BOARDS" | vercel env add JOBS_COLLECTOR_BOARDS preview TEST \
+  --scope abhinaya-veerapaneni-s-projects
 ```
 
-Do not use `--prod`, `--public`, or create a new linked project. If the established
-writer uses Git branch-specific Preview environment settings, preserve that scope
-before selecting this CLI route; otherwise use its existing deployment pipeline.
-The TEST branch mapping is verified above, but the endpoint-secret binding and
-TEST allowlist remain unresolved. Do not use the feature branch's generic
-`ashby:openai` value as a replacement for the full writer scope.
-The existing shared database URL/token/enable settings must survive unchanged.
-Record the resulting deployment URL and exact SHA; verify readiness before
-updating the shared collector endpoint. An environment override belongs to that
-deployment, not a persistent change to future project deployments: carry this
-reviewed allowlist into the writer's established branch-specific configuration
-once that scope is identified.
+Then redeploy the reviewed TEST commit through the existing Git integration and
+wait for the TEST alias to point at the new READY deployment. Do not use `--prod`,
+`--public`, or create a new linked project. Do not use the feature branch's generic
+`ashby:openai` value as a replacement for the full writer scope. The existing
+shared database URL/token/enable settings must survive unchanged. Do **not**
+update `COLLECTOR_ENDPOINT`: it already names the stable alias. Run the
+`Writer readiness (read-only)` workflow and one real publish before activating
+any source, as the runbook describes.
 
 ### 3. Seed only proven empty new-board histories
 
@@ -452,17 +455,10 @@ gh variable get JOBS_SOURCE_NOT_BEFORE --repo varveta/applysmooth-data-fetch \
   --json value --jq .value > /tmp/initial-not-before-before.json
 ```
 
-Prepare `/tmp/initial-writer-endpoint.txt` containing only the reviewed Preview
-URL with `/api/jobs-collector`. Preserve the previous URL outside Git.
-
-```sh
-gh secret set COLLECTOR_ENDPOINT --repo varveta/applysmooth-data-fetch --env test \
-  < /tmp/initial-writer-endpoint.txt
-```
-
-Retain existing token and project protection-bypass secrets. Because this endpoint
-serves the existing sources too, verify an existing board's read/auth path after
-the switch and preserve its allowlist scope. Do not trigger an unbudgeted full
+Leave `COLLECTOR_ENDPOINT` unchanged: it is the stable TEST alias and already
+follows the redeployed writer. Retain existing token and project protection-bypass
+secrets. Because this endpoint serves the existing sources too, verify an existing
+board's read/auth path after the redeploy and preserve its allowlist scope. Do not trigger an unbudgeted full
 existing-source refetch merely to test the endpoint.
 
 For SpaceJobs first, derive a reviewed union preserving the existing active list:

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
-  AUDITED_BOARDS, MAX_RESPONSE_BYTES, VERIFIED_TEST_ENDPOINT, VERIFIED_WRITER_ENDPOINTS,
-  matchesAuditedConfiguration, runWriterReadiness, trustedReadinessRunner,
+  AUDITED_BOARDS, MAX_RESPONSE_BYTES, VERIFIED_TEST_ENDPOINT,
+  matchesAuditedConfiguration, trustedWriterEndpoint, runWriterReadiness, trustedReadinessRunner,
 } from "./writer-readiness";
 
 const config = JSON.parse(readFileSync("ingest/config/sources.json", "utf8"));
@@ -21,13 +21,13 @@ function setup(fetcher = vi.fn<typeof fetch>(async (_url, init) => Response.json
   return { options, logs, wait, fetcher };
 }
 
-it("reads exactly the 49 configured boards serially with empty identity scope and no retries", async () => {
+it("reads exactly the 50 configured boards serially with empty identity scope and no retries", async () => {
   const { options, logs, fetcher, wait } = setup();
   const report = await runWriterReadiness(options);
-  expect(report).toEqual({ verified_writer_candidate: 0, endpoint_matches_verified_TEST_alias: true, configuration_matches_audited_boards: true,
-    credentials_present: true, expected_boards: 49, checked_boards: 49, passed_boards: 49, failed_boards: 0, success: true });
-  expect(fetcher).toHaveBeenCalledTimes(49);
-  expect(wait).toHaveBeenCalledTimes(48);
+  expect(report).toEqual({ endpoint_trusted: true, endpoint_matches_verified_TEST_alias: true, configuration_matches_audited_boards: true,
+    credentials_present: true, expected_boards: 50, checked_boards: 50, passed_boards: 50, failed_boards: 0, success: true });
+  expect(fetcher).toHaveBeenCalledTimes(50);
+  expect(wait).toHaveBeenCalledTimes(49);
   expect(wait.mock.calls.every(([ms]) => ms === 1000)).toBe(true);
   expect(fetcher.mock.invocationCallOrder[0]).toBeLessThan(wait.mock.invocationCallOrder[0]);
   expect(wait.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[1]);
@@ -43,7 +43,7 @@ it("reads exactly the 49 configured boards serially with empty identity scope an
     ids.add(body.run_id);
   });
   expect(ids.size).toBe(1);
-  expect(logs).toHaveLength(50);
+  expect(logs).toHaveLength(51);
   expect(logs.join("\n")).not.toContain(token);
   expect(logs.join("\n")).not.toContain(bypass);
   expect(logs.join("\n")).not.toContain(VERIFIED_TEST_ENDPOINT);
@@ -146,7 +146,7 @@ describe("trusted scope", () => {
       { GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REPOSITORY: "someone/fork" }])
       expect(trustedReadinessRunner({ ...runner, ...change })).toBe(false);
   });
-  it("requires the exact active 49-board configuration", async () => {
+  it("requires the exact active 50-board configuration", async () => {
     expect(matchesAuditedConfiguration(config, JSON.stringify(active))).toBe(true);
     const changed = structuredClone(config);
     changed.sources.ashby.targets[0].tenant = "unexpected";
@@ -172,14 +172,42 @@ describe("trusted scope", () => {
   });
 });
 
-it.each(VERIFIED_WRITER_ENDPOINTS.slice(1))("checks only the exact matched deployed writer", async endpoint => {
-  const { options, fetcher, logs } = setup();
-  expect(await runWriterReadiness({ ...options, endpoint })).toMatchObject({
-    verified_writer_candidate: VERIFIED_WRITER_ENDPOINTS.indexOf(endpoint), passed_boards: 49, success: true,
+it("rejects a same-size board list that swaps one authorized employer", async () => {
+  const swapped = structuredClone(config);
+  swapped.sources.lever.targets = swapped.sources.lever.targets.map((target: { tenant: string }) =>
+    target.tenant === "zoox" ? { ...target, tenant: "unauthorized-employer" } : target);
+  const { options, fetcher } = setup();
+  expect(await runWriterReadiness({ ...options, config: swapped })).toMatchObject({
+    configuration_matches_audited_boards: false, checked_boards: 0, success: false,
   });
-  expect(fetcher.mock.calls.every(([url]) => url === endpoint)).toBe(true);
-  expect(logs.join("\n")).not.toContain(endpoint);
-  fetcher.mockClear();
-  expect(await runWriterReadiness({ ...options, endpoint: endpoint + "?extra=1" })).toMatchObject({success: false});
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("matches the 50 authorized boards in the committed source configuration", () => {
+  const configured = active.flatMap(source =>
+    config.sources[source].targets.map((target: { tenant: string }) => `${source}:${target.tenant}`));
+  expect(new Set(configured)).toEqual(new Set(AUDITED_BOARDS));
+  expect(AUDITED_BOARDS).toHaveLength(50);
+});
+
+describe("trusted writer endpoint", () => {
+  it("accepts only the stable branch alias host and exact path", () => {
+    expect(trustedWriterEndpoint(VERIFIED_TEST_ENDPOINT)).toBe(VERIFIED_TEST_ENDPOINT);
+  });
+  it.each([
+    "https://applysmooth-kx2xfotcv-abhinaya-veerapaneni-s-projects.vercel.app/api/jobs-collector",
+    "https://applysmooth-710whrbec-abhinaya-veerapaneni-s-projects.vercel.app/api/jobs-collector",
+    VERIFIED_TEST_ENDPOINT.replace("/api/jobs-collector", "/api/other"),
+    VERIFIED_TEST_ENDPOINT.replace(".vercel.app", ".vercel.app:8443"),
+    VERIFIED_TEST_ENDPOINT.replace("https://", "https://user:pass@"),
+    VERIFIED_TEST_ENDPOINT + "#fragment",
+    VERIFIED_TEST_ENDPOINT.replace("applysmooth-git-test", "APPLYSMOOTH-git-test"),
+    "https://applysmooth-git-test-abhinaya-veerapaneni-s-projects.vercel.app.evil.example/api/jobs-collector",
+    "not a url",
+  ])("never sends credentials to a deployment URL or altered address (%s)", async endpoint => {
+    expect(trustedWriterEndpoint(endpoint)).toBeNull();
+    const { options, fetcher } = setup();
+    expect(await runWriterReadiness({ ...options, endpoint })).toMatchObject({ endpoint_trusted: false, checked_boards: 0 });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });
