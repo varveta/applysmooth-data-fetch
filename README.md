@@ -207,7 +207,8 @@ Actions duration and billed minutes. Scheduling and deletion remain separate dec
 
 Create the `test` GitHub environment restricted to `main`, then set these environment secrets:
 
-- `COLLECTOR_ENDPOINT`: TEST backend URL ending in `/api/jobs-collector`.
+- `COLLECTOR_ENDPOINT`: the stable TEST branch alias ending in `/api/jobs-collector`,
+  never a per-deployment URL. See [the writer endpoint runbook](docs/runbooks/writer-endpoint.md).
 - `COLLECTOR_TOKEN`: random collector-only credential; never a Supabase key.
 - `COLLECTOR_VERCEL_BYPASS`: Vercel automation access when preview protection requires it.
 - `COLLECTOR_CACHE_KEY`: a random 32-byte AES key, base64 encoded.
