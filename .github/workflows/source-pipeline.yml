@@ -34,7 +34,15 @@ jobs:
           node-version: "24"
       - run: corepack enable && corepack prepare pnpm@10.32.1 --activate
       - run: pnpm install --frozen-lockfile
+      - name: Start source monitor
+        if: github.event_name == 'schedule' && contains(fromJSON(vars.JOBS_SENTRY_MONITORED_SOURCES || '[]'), inputs.source)
+        continue-on-error: true
+        run: node ingest/monitor.mjs start
+        env:
+          SENTRY_CRON_URL: ${{ secrets.SENTRY_CRON_URL }}
+          COLLECTOR_MONITOR_SOURCE: ${{ inputs.source }}
       - name: Collect and validate this source
+        id: collect
         run: pnpm exec tsx ingest/source-pipeline.ts "$SOURCE"
         env:
           SOURCE: ${{ inputs.source }}
@@ -46,6 +54,14 @@ jobs:
           COLLECTOR_ENDPOINT: ${{ secrets.COLLECTOR_ENDPOINT }}
           COLLECTOR_TOKEN: ${{ secrets.COLLECTOR_TOKEN }}
           COLLECTOR_VERCEL_BYPASS: ${{ secrets.COLLECTOR_VERCEL_BYPASS }}
+      - name: Finish source monitor
+        if: always() && github.event_name == 'schedule' && contains(fromJSON(vars.JOBS_SENTRY_MONITORED_SOURCES || '[]'), inputs.source)
+        continue-on-error: true
+        run: node ingest/monitor.mjs finish
+        env:
+          SENTRY_CRON_URL: ${{ secrets.SENTRY_CRON_URL }}
+          COLLECTOR_MONITOR_SOURCE: ${{ inputs.source }}
+          COLLECTOR_RESULT: ${{ steps.collect.outcome }}
       - name: Save per-source validation summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
