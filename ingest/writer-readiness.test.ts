@@ -11,7 +11,7 @@ const token = "synthetic-private-token-".repeat(3);
 const bypass = "synthetic-private-bypass";
 const responseFor = (init?: RequestInit) => {
   const body = JSON.parse(String(init?.body));
-  return { source: body.source, tenant: body.tenant, complete: true, identities: [] };
+  return { capabilities: { delta_publish_versions: [1] }, source: body.source, tenant: body.tenant, complete: true, identities: [] };
 };
 function setup(fetcher = vi.fn<typeof fetch>(async (_url, init) => Response.json(responseFor(init)))) {
   const logs: string[] = [];
@@ -140,9 +140,10 @@ it("refuses a response that a fetch implementation already redirected", async ()
 
 describe("trusted scope", () => {
   const runner = { GITHUB_REPOSITORY: "varveta/applysmooth-data-fetch", GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "workflow_dispatch" };
-  it("allows only manual runs from the expected repository and main branch", () => {
+  it("allows manual and scheduled runs from the expected repository and main branch", () => {
     expect(trustedReadinessRunner(runner)).toBe(true);
-    for (const change of [{ GITHUB_REF: "refs/heads/TEST" }, { GITHUB_EVENT_NAME: "schedule" },
+    expect(trustedReadinessRunner({ ...runner, GITHUB_EVENT_NAME: "schedule" })).toBe(true);
+    for (const change of [{ GITHUB_REF: "refs/heads/TEST" }, 
       { GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REPOSITORY: "someone/fork" }])
       expect(trustedReadinessRunner({ ...runner, ...change })).toBe(false);
   });
@@ -159,15 +160,15 @@ describe("trusted scope", () => {
       expect(logs.join("\n")).not.toContain("unexpected");
     }
   });
-  it("keeps workflow manual-only, main-only, read-permissioned and without artifacts or checkpoint actions", () => {
+  it("keeps workflow scheduled, main-only, read-permissioned and without artifacts or checkpoint actions", () => {
     const workflow = readFileSync(".github/workflows/writer-readiness.yml", "utf8");
-    expect(workflow).toContain("on:\n  workflow_dispatch:\npermissions:");
+    expect(workflow).toContain("on:\n  workflow_dispatch:\n  schedule:");
     expect(workflow).toContain("contents: read");
     expect(workflow).toContain("github.repository == 'varveta/applysmooth-data-fetch'");
     expect(workflow).toContain("github.ref == 'refs/heads/main'");
     expect(workflow).toContain("github.event_name == 'workflow_dispatch'");
     expect(workflow).toContain("environment: test");
-    expect(workflow).not.toMatch(/\n  (schedule|push|pull_request):/);
+    expect(workflow).not.toMatch(/\n  (push|pull_request):/);
     expect(workflow).not.toMatch(/upload-artifact|cache\/restore|ingest\/scheduled|permissions:[\s\S]*contents: write/);
   });
 });
