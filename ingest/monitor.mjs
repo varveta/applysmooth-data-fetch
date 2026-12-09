@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
@@ -9,6 +10,13 @@ export async function checkIn(env, phase, send = fetch) {
       url.username || url.password || url.search || url.hash) throw Error('Invalid monitoring destination');
   if (!/^\d+$/.test(env.GITHUB_RUN_ID ?? '') || !/^\d+$/.test(env.GITHUB_RUN_ATTEMPT ?? ''))
     throw Error('Missing run identity');
+  if (env.COLLECTOR_MONITOR_SOURCE) {
+    const source = env.COLLECTOR_MONITOR_SOURCE;
+    const { sources } = JSON.parse(readFileSync(new URL('./config/sources.json', import.meta.url), 'utf8'));
+    if (!Object.hasOwn(sources, source) || !sources[source].schedule_utc)
+      throw Error('Unknown scheduled source');
+    url.pathname = url.pathname.replace('/cron/applysmooth-collector/', '/cron/applysmooth-' + source + '/');
+  }
   const id = createHash('sha256').update(`${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`).digest('hex').slice(0, 32);
   url.searchParams.set('check_in_id', id);
   url.searchParams.set('environment', 'collector-test');
